@@ -66,7 +66,9 @@ export const VoiceInputButton: React.FC<VoiceInputButtonProps> = ({
         ? 'audio/webm;codecs=opus'
         : MediaRecorder.isTypeSupported('audio/webm')
           ? 'audio/webm'
-          : '';
+          : MediaRecorder.isTypeSupported('audio/mp4')
+            ? 'audio/mp4'
+            : '';
       const recorder = mimeType ? new MediaRecorder(stream, {mimeType}) : new MediaRecorder(stream);
       recorderRef.current = recorder;
 
@@ -77,7 +79,8 @@ export const VoiceInputButton: React.FC<VoiceInputButtonProps> = ({
       recorder.onstop = async () => {
         setStatus('transcribing');
         try {
-          const audioBlob = new Blob(chunksRef.current, {type: mimeType || 'audio/webm'});
+          const finalMime = mimeType || recorder.mimeType || 'audio/webm';
+          const audioBlob = new Blob(chunksRef.current, {type: finalMime});
           if (audioBlob.size < 600) {
             setErrorAr('التسجيل قصير جداً — حاول تتكلم أوضح.');
             setStatus('idle');
@@ -92,15 +95,23 @@ export const VoiceInputButton: React.FC<VoiceInputButtonProps> = ({
             return;
           }
 
-          const form = new FormData();
-          form.append('file', audioBlob, 'speech.webm');
-          form.append('language', 'ar');
-          form.append('promptHint', promptHint.slice(0, 200));
-          form.append('subjectId', 'social-prep3');
+          const bytes = new Uint8Array(await audioBlob.arrayBuffer());
+          let binary = '';
+          const chunkSize = 0x8000;
+          for (let i = 0; i < bytes.length; i += chunkSize) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+          }
+          const audioBase64 = btoa(binary);
 
           const res = await fetch(apiUrl('/api/stt'), {
             method: 'POST',
-            body: form,
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+              audioBase64,
+              mimeType: finalMime,
+              language: 'ar',
+              promptHint: promptHint.slice(0, 200),
+            }),
           });
           if (!res.ok) {
             throw new Error(`STT ${res.status}`);
