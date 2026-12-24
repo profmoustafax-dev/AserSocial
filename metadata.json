@@ -1,0 +1,6 @@
+{
+  "name": "Project Aser: Prep 3 Social Studies",
+  "description": "Exam-first, backward-chained Prep 3 Social Studies (2026–2027 Term 1) adaptive exam cockpit with zoomable RTL SVG maps and timelines, masculine Cairo voice coaching, and 3 Sealed Mirror Exams.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

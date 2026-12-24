@@ -1,0 +1,218 @@
+import {apiUrl} from './apiConfig';
+
+export type TtsMode = 'ar-EG-male' | 'ar-EG-rescue';
+export type PlaybackSpeed = 1 | 1.15 | 1.25 | 1.5;
+
+export interface AudioState {
+  status: 'idle' | 'loading' | 'playing' | 'paused' | 'tap-to-play' | 'fallback';
+  activeKey: string | null;
+  speed: PlaybackSpeed;
+  errorMessage: string | null;
+}
+
+type Listener = (state: AudioState) => void;
+
+const TTS_TIMEOUT_MS = 90000;
+
+class CairoAudioEngine {
+  private audio: HTMLAudioElement | null = null;
+  private cache = new Map<string, Blob>();
+  private currentObjectUrl: string | null = null;
+  private abortController: AbortController | null = null;
+  private unlocked = false;
+  private listeners = new Set<Listener>();
+  private state: AudioState = {
+    status: 'idle',
+    activeKey: null,
+    speed: 1.15,
+    errorMessage: null,
+  };
+
+  constructor() {
+    if (typeof window !== 'undefined') {
+      const unlockOnce = () => {
+        this.unlock();
+        window.removeEventListener('pointerdown', unlockOnce);
+      };
+      window.addEventListener('pointerdown', unlockOnce, {passive: true});
+    }
+  }
+
+  private ensureAudio(): HTMLAudioElement {
+    if (!this.audio) {
+      this.audio = new Audio();
+      this.audio.preload = 'auto';
+      this.applyPlaybackRate(this.audio, this.state.speed);
+      this.audio.addEventListener('ended', () => {
+        this.setState({status: 'idle', activeKey: null, errorMessage: null});
+      });
+      this.audio.addEventListener('error', () => {
+        this.setState({
+          status: 'fallback',
+          errorMessage: 'الصوت المباشر غير متاح الآن — اقرأ الشرح بالعامية القاهرية تحت.',
+        });
+      });
+    }
+    return this.audio;
+  }
+
+  private applyPlaybackRate(el: HTMLAudioElement, rate: PlaybackSpeed) {
+    el.playbackRate = rate;
+    el.defaultPlaybackRate = rate;
+    const pitchEl = el as HTMLAudioElement & {
+      preservesPitch?: boolean;
+      mozPreservesPitch?: boolean;
+      webkitPreservesPitch?: boolean;
+    };
+    if ('preservesPitch' in pitchEl) pitchEl.preservesPitch = true;
+    if ('mozPreservesPitch' in pitchEl) pitchEl.mozPreservesPitch = true;
+    if ('webkitPreservesPitch' in pitchEl) pitchEl.webkitPreservesPitch = true;
+  }
+
+  public unlock() {
+    if (this.unlocked || typeof window === 'undefined') return;
+    const el = this.ensureAudio();
+    this.unlocked = true;
+    // Prepare element without muting so mobile Safari/Chrome grants playback permission
+    el.muted = false;
+  }
+
+  public getState(): AudioState {
+    return this.state;
+  }
+
+  public subscribe(listener: Listener): () => void {
+    this.listeners.add(listener);
+    listener(this.state);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private setState(patch: Partial<AudioState>) {
+    this.state = {...this.state, ...patch};
+    this.listeners.forEach((l) => l(this.state));
+  }
+
+  public setSpeed(speed: PlaybackSpeed) {
+    this.setState({speed});
+    if (this.audio) {
+      this.applyPlaybackRate(this.audio, speed);
+    }
+  }
+
+  public stop() {
+    if (this.abortController) {
+      this.abortController.abort();
+      this.abortController = null;
+    }
+    if (this.audio) {
+      this.audio.pause();
+      this.audio.currentTime = 0;
+    }
+    this.setState({status: 'idle', activeKey: null, errorMessage: null});
+  }
+
+  public togglePause() {
+    if (!this.audio) return;
+    if (this.state.status === 'playing') {
+      this.audio.pause();
+      this.setState({status: 'paused'});
+    } else if (this.state.status === 'paused' || this.state.status === 'tap-to-play') {
+      this.audio
+        .play()
+        .then(() => {
+          this.applyPlaybackRate(this.audio!, this.state.speed);
+          this.setState({status: 'playing', errorMessage: null});
+        })
+        .catch(() => {
+          this.setState({status: 'tap-to-play'});
+        });
+    }
+  }
+
+  public async playScript(cacheKey: string, text: string, mode: TtsMode = 'ar-EG-male'): Promise<void> {
+    if (this.state.activeKey === cacheKey && this.state.status === 'playing') {
+      this.togglePause();
+      return;
+    }
+    if (this.state.activeKey === cacheKey && this.state.status === 'paused') {
+      this.togglePause();
+      return;
+    }
+
+    this.stop();
+    const el = this.ensureAudio();
+    const fullKey = `${mode}::${cacheKey}`;
+    this.setState({status: 'loading', activeKey: cacheKey, errorMessage: null});
+
+    try {
+      let blob = this.cache.get(fullKey);
+      if (!blob) {
+        this.abortController = new AbortController();
+        const timer = setTimeout(() => this.abortController?.abort(), TTS_TIMEOUT_MS);
+        try {
+          const res = await fetch(apiUrl('/api/tts'), {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+              text,
+              mode,
+              subjectId: 'social-prep3',
+              studentAlias: 'Aser',
+              voice: mode === 'ar-EG-rescue' ? 'Charon' : 'Orus',
+            }),
+            signal: this.abortController.signal,
+          });
+          const ct = res.headers.get('content-type') || '';
+          if (!res.ok || !ct.startsWith('audio/')) {
+            throw new Error(`TTS returned ${res.status} (${ct || 'non-audio'})`);
+          }
+          blob = await res.blob();
+          if (blob.size < 256) {
+            throw new Error('Empty audio buffer');
+          }
+          this.cache.set(fullKey, blob);
+        } finally {
+          clearTimeout(timer);
+          this.abortController = null;
+        }
+      }
+
+      if (this.currentObjectUrl) {
+        URL.revokeObjectURL(this.currentObjectUrl);
+      }
+      this.currentObjectUrl = URL.createObjectURL(blob);
+      el.src = this.currentObjectUrl;
+      this.applyPlaybackRate(el, this.state.speed);
+
+      try {
+        await el.play();
+        this.applyPlaybackRate(el, this.state.speed);
+        this.setState({status: 'playing', activeKey: cacheKey, errorMessage: null});
+      } catch (playErr) {
+        if (playErr instanceof DOMException && playErr.name === 'NotAllowedError') {
+          this.setState({
+            status: 'tap-to-play',
+            activeKey: cacheKey,
+            errorMessage: 'اضغط ▶ للتشغيل',
+          });
+        } else {
+          throw playErr;
+        }
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        this.setState({status: 'idle', activeKey: null, errorMessage: null});
+        return;
+      }
+      this.setState({
+        status: 'fallback',
+        activeKey: cacheKey,
+        errorMessage: 'الصوت المباشر غير متاح الآن — اقرأ شرح الأخ الكبير الكامل تحت.',
+      });
+    }
+  }
+}
+
+export const audioEngine = new CairoAudioEngine();
