@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {APP_META} from '../data/curriculumIndex';
+import {OfflineAudioCard} from '../components/OfflineAudioCard';
 import {computeDaysUntilExam} from '../lib/grading';
 import {
   computeSecuredMarks,
@@ -312,6 +313,9 @@ export const CockpitHome: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* Permanent IndexedDB Offline Audio Download for iPhone / PWA */}
+      <OfflineAudioCard />
     </div>
   );
 };

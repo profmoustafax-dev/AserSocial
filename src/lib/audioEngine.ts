@@ -1,4 +1,5 @@
 import {apiUrl} from './apiConfig';
+import {getOfflineClip, putOfflineClip} from './offlineAudioDb';
 
 export type TtsMode = 'ar-EG-male' | 'ar-EG-rescue';
 export type PlaybackSpeed = 1 | 1.15 | 1.25 | 1.5;
@@ -147,7 +148,10 @@ class CairoAudioEngine {
     this.setState({status: 'loading', activeKey: cacheKey, errorMessage: null});
 
     try {
-      let blob = this.cache.get(fullKey);
+      let blob = this.cache.get(fullKey) ?? (await getOfflineClip(fullKey)) ?? undefined;
+      if (blob) {
+        this.cache.set(fullKey, blob);
+      }
       if (!blob) {
         this.abortController = new AbortController();
         const timer = setTimeout(() => this.abortController?.abort(), TTS_TIMEOUT_MS);
@@ -160,6 +164,7 @@ class CairoAudioEngine {
               mode,
               subjectId: 'social-prep3',
               studentAlias: 'Aser',
+              voiceVariant: mode === 'ar-EG-rescue' ? 'Charon' : 'Orus',
               voice: mode === 'ar-EG-rescue' ? 'Charon' : 'Orus',
             }),
             signal: this.abortController.signal,
@@ -173,6 +178,7 @@ class CairoAudioEngine {
             throw new Error('Empty audio buffer');
           }
           this.cache.set(fullKey, blob);
+          void putOfflineClip(fullKey, blob);
         } finally {
           clearTimeout(timer);
           this.abortController = null;
