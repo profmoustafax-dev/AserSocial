@@ -1,5 +1,7 @@
 import React from 'react';
 import {HashRouter, Navigate, Route, Routes} from 'react-router-dom';
+import {parseDrop} from './aser/contract';
+import {GuidedMissionHost} from './aser/GuidedMissionHost';
 import {TopBar} from './components/TopBar';
 import {AskTutorDrawer} from './components/AskTutorDrawer';
 import {MyPlanDrawer} from './components/MyPlanDrawer';
@@ -12,6 +14,9 @@ import {MirrorHubPage} from './pages/MirrorHubPage';
 import {SealedMirrorExamPage} from './pages/SealedMirrorExamPage';
 
 export default function App() {
+  if (parseDrop(window.location.search)) {
+    return <GuidedMissionHost />;
+  }
   return (
     <HashRouter>
       <div className="min-h-screen bg-[#0F172A] text-slate-100 flex flex-col">
