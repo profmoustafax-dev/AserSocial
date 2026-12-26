@@ -1,4 +1,5 @@
-import {apiUrl} from './apiConfig';
+import {apiUrl, assetUrl} from './apiConfig';
+import {iosAudioPlayer, unlockIosAudioSync} from './iosAudioPlayback';
 import {getOfflineClip, putOfflineClip} from './offlineAudioDb';
 
 export type TtsMode = 'ar-EG-male' | 'ar-EG-rescue';
@@ -71,11 +72,8 @@ class CairoAudioEngine {
   }
 
   public unlock() {
-    if (this.unlocked || typeof window === 'undefined') return;
-    const el = this.ensureAudio();
+    unlockIosAudioSync();
     this.unlocked = true;
-    // Prepare element without muting so mobile Safari/Chrome grants playback permission
-    el.muted = false;
   }
 
   public getState(): AudioState {
@@ -97,9 +95,7 @@ class CairoAudioEngine {
 
   public setSpeed(speed: PlaybackSpeed) {
     this.setState({speed});
-    if (this.audio) {
-      this.applyPlaybackRate(this.audio, speed);
-    }
+    iosAudioPlayer.setPlaybackRate(speed);
   }
 
   public stop() {
@@ -107,32 +103,37 @@ class CairoAudioEngine {
       this.abortController.abort();
       this.abortController = null;
     }
-    if (this.audio) {
-      this.audio.pause();
-      this.audio.currentTime = 0;
-    }
+    iosAudioPlayer.stop(true);
     this.setState({status: 'idle', activeKey: null, errorMessage: null});
   }
 
   public togglePause() {
-    if (!this.audio) return;
+    unlockIosAudioSync();
     if (this.state.status === 'playing') {
-      this.audio.pause();
+      iosAudioPlayer.pause();
       this.setState({status: 'paused'});
     } else if (this.state.status === 'paused' || this.state.status === 'tap-to-play') {
-      this.audio
-        .play()
-        .then(() => {
-          this.applyPlaybackRate(this.audio!, this.state.speed);
+      void iosAudioPlayer.resume().then((ok) => {
+        if (ok) {
           this.setState({status: 'playing', errorMessage: null});
-        })
-        .catch(() => {
+        } else {
           this.setState({status: 'tap-to-play'});
-        });
+        }
+      });
     }
   }
 
+  private resolveStaticUrl(cacheKey: string): string | null {
+    const m = cacheKey.match(/([GH]\d{2})|((?:model|guide|rescue)[_-]?[A-Za-z0-9]+)/i);
+    if (!m) return null;
+    if (m[1]) return assetUrl(`subjects/social-prep3/audio/${m[1].toUpperCase()}.m4a`);
+    return assetUrl(`subjects/social-prep3/audio/${cacheKey.replace(/^arch-/, '')}.m4a`);
+  }
+
   public async playScript(cacheKey: string, text: string, mode: TtsMode = 'ar-EG-male'): Promise<void> {
+    // MUST unlock Web Audio synchronously inside user tap BEFORE any await!
+    unlockIosAudioSync();
+
     if (this.state.activeKey === cacheKey && this.state.status === 'playing') {
       this.togglePause();
       return;
@@ -143,8 +144,8 @@ class CairoAudioEngine {
     }
 
     this.stop();
-    const el = this.ensureAudio();
     const fullKey = `${mode}::${cacheKey}`;
+    const staticUrl = this.resolveStaticUrl(cacheKey);
     this.setState({status: 'loading', activeKey: cacheKey, errorMessage: null});
 
     try {
@@ -152,6 +153,25 @@ class CairoAudioEngine {
       if (blob) {
         this.cache.set(fullKey, blob);
       }
+
+      // 1. Try pre-generated static .m4a file before live /api/tts!
+      if (!blob && staticUrl) {
+        try {
+          const sres = await fetch(staticUrl);
+          const sct = (sres.headers.get('content-type') || '').toLowerCase();
+          if (sres.ok && (sct.startsWith('audio/') || sct.includes('mp4') || sct.includes('octet-stream'))) {
+            const sb = await sres.blob();
+            if (sb.size > 512) {
+              blob = sb;
+              this.cache.set(fullKey, blob);
+              void putOfflineClip(fullKey, blob);
+            }
+          }
+        } catch {
+          // Fall through to live /api/tts
+        }
+      }
+
       if (!blob) {
         this.abortController = new AbortController();
         const timer = setTimeout(() => this.abortController?.abort(), TTS_TIMEOUT_MS);
@@ -185,27 +205,33 @@ class CairoAudioEngine {
         }
       }
 
-      if (this.currentObjectUrl) {
-        URL.revokeObjectURL(this.currentObjectUrl);
-      }
-      this.currentObjectUrl = URL.createObjectURL(blob);
-      el.src = this.currentObjectUrl;
-      this.applyPlaybackRate(el, this.state.speed);
-
-      try {
-        await el.play();
-        this.applyPlaybackRate(el, this.state.speed);
-        this.setState({status: 'playing', activeKey: cacheKey, errorMessage: null});
-      } catch (playErr) {
-        if (playErr instanceof DOMException && playErr.name === 'NotAllowedError') {
+      const started = await iosAudioPlayer.play({
+        blob,
+        staticUrl,
+        playbackRate: this.state.speed,
+        onPlay: () => {
+          this.setState({status: 'playing', activeKey: cacheKey, errorMessage: null});
+        },
+        onPause: () => {
+          if (this.state.activeKey === cacheKey && this.state.status === 'playing') {
+            this.setState({status: 'paused'});
+          }
+        },
+        onEnded: () => {
+          if (this.state.activeKey === cacheKey) {
+            this.setState({status: 'idle', activeKey: null, errorMessage: null});
+          }
+        },
+        onError: () => {
           this.setState({
-            status: 'tap-to-play',
+            status: 'fallback',
             activeKey: cacheKey,
-            errorMessage: 'اضغط ▶ للتشغيل',
+            errorMessage: 'الصوت المباشر غير متاح الآن — اقرأ شرح الأخ الكبير الكامل تحت.',
           });
-        } else {
-          throw playErr;
-        }
+        },
+      });
+      if (!started) {
+        throw new Error('Audio playback failed');
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
