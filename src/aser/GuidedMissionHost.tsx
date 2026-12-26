@@ -1,8 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { ALL_ARCHETYPES, getArchetypeById } from '../data/curriculumIndex';
+import { TOOL_RESCUES } from '../data/rescues';
+import { SEALED_MIRROR_MODELS } from '../data/sealedMirrors';
 import { ZoomableWhiteboard } from '../components/whiteboards/ZoomableWhiteboard';
 import { CairoAudioPlayer } from '../components/CairoAudioPlayer';
 import { gradePracticeItem, gradeWrittenAnswer } from '../lib/grading';
+import { useAserStore } from '../store/useAserStore';
 import { parseDrop } from './contract';
 import {
   GuidedMissionWizard,
@@ -13,7 +16,12 @@ import {
   type WizardLessonBundle,
   type WizardQuestion,
 } from './GuidedMissionWizard';
-import type { ArchetypeDef, PracticeItem } from '../types/curriculum';
+import type {
+  ArchetypeDef,
+  PracticeItem,
+  SealedExamQuestion,
+  SealedMirrorModel,
+} from '../types/curriculum';
 
 function practiceItemToQuestion(
   item: PracticeItem,
@@ -42,7 +50,8 @@ function practiceItemToQuestion(
       visual: (
         <ZoomableWhiteboard
           visualId={item.mapVisualId ?? arch.whiteboardId}
-          captionAr={arch.subtitleAr}
+          captionAr="تأمل الخريطة الصماء وحدد مدلول الأرقام"
+          hideLabelsForExam
         />
       ),
       prompt: item.promptAr,
@@ -120,6 +129,7 @@ function practiceItemToQuestion(
           item.trapFeedbackAr,
           item.correctFeedbackAr,
           item.acceptedAnswers,
+          item.promptAr,
         );
         return {
           isCorrect: fb.isFullCredit || fb.earnedMarks >= item.marks * 0.75,
@@ -133,6 +143,42 @@ function practiceItemToQuestion(
     };
   }
 
+  // Render `who-did-it` with choices as proper shuffled MCQ (matches official MOE person-match format)
+  if (
+    (item.format === 'mcq' || item.format === 'who-did-it') &&
+    item.choices &&
+    item.choices.length >= 2 &&
+    item.correctChoice
+  ) {
+    const rawCorrectIdx = Math.max(0, item.choices.indexOf(item.correctChoice));
+    const { options, correctIndex } = shuffleMcqOptions(item.choices, rawCorrectIdx);
+    return {
+      id: `${baseId}-${suffix}`,
+      baseId,
+      formatBadge: item.format === 'who-did-it' ? 'Who / Match' : 'MCQ',
+      kind: 'mcq',
+      dir: 'rtl',
+      context: arch.titleAr,
+      prompt: item.promptAr,
+      options,
+      correctIndex,
+      hint: item.trapFeedbackAr || arch.trapBoxAr,
+      grade: (ans: WizardAnswer) => {
+        const ok = ans.mcqIndex === correctIndex;
+        const picked = typeof ans.mcqIndex === 'number' ? options[ans.mcqIndex] : '—';
+        return {
+          isCorrect: ok,
+          userAnswerDisplay: picked,
+          modelAnswerDisplay: options[correctIndex],
+          whyRight: item.correctFeedbackAr,
+          whyWrong: `${item.trapFeedbackAr} — الإجابة الصحيحة: ${options[correctIndex]}.`,
+          explanation: item.correctFeedbackAr,
+        };
+      },
+    };
+  }
+
+  // Fallback for `correct-underlined` or text-only `who-did-it` (accepts flexible connectors via grading.ts)
   if (item.format === 'correct-underlined' || item.format === 'who-did-it') {
     const accepted =
       item.acceptedAnswers && item.acceptedAnswers.length > 0
@@ -162,6 +208,7 @@ function practiceItemToQuestion(
           item.trapFeedbackAr,
           item.correctFeedbackAr,
           accepted,
+          item.promptAr,
         );
         return {
           isCorrect: fb.isFullCredit,
@@ -175,17 +222,39 @@ function practiceItemToQuestion(
     };
   }
 
-  if (item.format === 'mcq' && item.choices && item.choices.length >= 2 && item.correctChoice) {
-    const rawCorrectIdx = Math.max(0, item.choices.indexOf(item.correctChoice));
-    const { options, correctIndex } = shuffleMcqOptions(item.choices, rawCorrectIdx);
+  return null;
+}
+
+function sealedQuestionToWizardQuestion(
+  q: SealedExamQuestion,
+  model: SealedMirrorModel,
+  arch: ArchetypeDef,
+  suffix: string,
+): WizardQuestion | null {
+  const baseId = `${model.id}-Q${q.qNum}`;
+
+  if ((q.format === 'mcq' || q.format === 'map-mcq') && q.choices && q.choices.length >= 2 && q.correctChoice) {
+    const rawCorrectIdx = Math.max(0, q.choices.indexOf(q.correctChoice));
+    const { options, correctIndex } = shuffleMcqOptions(q.choices, rawCorrectIdx);
+
     return {
       id: `${baseId}-${suffix}`,
       baseId,
-      formatBadge: 'MCQ',
+      formatBadge: q.format === 'map-mcq' ? 'Map Pin' : 'MCQ',
       kind: 'mcq',
       dir: 'rtl',
-      context: arch.titleAr,
-      prompt: item.promptAr,
+      context: `${arch.titleAr} · نموذج الوزارة ${model.modelNumber}`,
+      visual:
+        q.format === 'map-mcq' ? (
+          <ZoomableWhiteboard
+            visualId={model.mapVisualId}
+            captionAr={model.mapCaptionAr}
+            activePin={q.mapPinNum ?? null}
+            hideLabelsForExam
+            compact
+          />
+        ) : undefined,
+      prompt: q.promptAr,
       options,
       correctIndex,
       hint: arch.trapBoxAr,
@@ -195,10 +264,47 @@ function practiceItemToQuestion(
         return {
           isCorrect: ok,
           userAnswerDisplay: picked,
-          modelAnswerDisplay: options[correctIndex],
-          whyRight: item.correctFeedbackAr,
-          whyWrong: `${item.trapFeedbackAr} — الإجابة الصحيحة: ${options[correctIndex]}.`,
-          explanation: item.correctFeedbackAr,
+          modelAnswerDisplay: q.modelAnswerAr || options[correctIndex],
+          whyRight: `صح يا آسر — إجابة نموذج الوزارة المعتمد (${options[correctIndex]}).`,
+          whyWrong: `الإجابة الصحيحة في نموذج الوزارة ${model.modelNumber} هي: ${q.modelAnswerAr || options[correctIndex]}.`,
+          explanation: arch.trapBoxAr,
+        };
+      },
+    };
+  }
+
+  if (q.format === 'written') {
+    const hintLabels = (q.rubricPoints || []).map((p) => p.label).join(' · ');
+    return {
+      id: `${baseId}-${suffix}`,
+      baseId,
+      formatBadge: 'Written',
+      kind: 'textarea',
+      dir: 'rtl',
+      inputDir: 'rtl',
+      context: `${arch.titleAr} · نموذج الوزارة ${model.modelNumber}`,
+      prompt: q.promptAr,
+      placeholder: 'اكتب إجابتك بإيجاز ووضوح...',
+      hint: hintLabels || arch.trapBoxAr,
+      grade: (ans: WizardAnswer) => {
+        const raw = (ans.text ?? '').trim();
+        const fb = gradeWrittenAnswer(
+          raw,
+          q.rubricPoints,
+          q.marks,
+          q.modelAnswerAr,
+          arch.trapBoxAr,
+          'إجابة مطابقة لنموذج الوزارة الرسمي.',
+          undefined,
+          q.promptAr,
+        );
+        return {
+          isCorrect: fb.isFullCredit || fb.earnedMarks >= q.marks * 0.75,
+          userAnswerDisplay: raw || '—',
+          modelAnswerDisplay: q.modelAnswerAr,
+          whyRight: `${fb.creditBeatAr} ${fb.trapBeatAr}`,
+          whyWrong: `${fb.creditBeatAr} ${fb.fixBeatAr}`,
+          explanation: `${fb.trapBeatAr} ${fb.fixBeatAr}`,
         };
       },
     };
@@ -209,12 +315,25 @@ function practiceItemToQuestion(
 
 export const GuidedMissionHost: React.FC = () => {
   const params = useMemo(() => parseDrop(window.location.search), []);
+  const recordGuidedMission = useAserStore((s) => s.recordGuidedMission);
+
+  const arch = useMemo(() => {
+    if (!params) return null;
+    return getArchetypeById(params.archetypeId) ?? ALL_ARCHETYPES[0];
+  }, [params]);
+
+  const handleRecordVerified = useCallback(
+    (attempts: number, passes: number) => {
+      if (!arch) return;
+      recordGuidedMission(arch.id, attempts, passes);
+    },
+    [arch, recordGuidedMission],
+  );
 
   const lesson = useMemo<WizardLessonBundle | null>(() => {
-    if (!params) return null;
-    const arch = getArchetypeById(params.archetypeId) ?? ALL_ARCHETYPES[0];
+    if (!params || !arch) return null;
 
-    const buildPool = (list: ArchetypeDef[], suffix: string): WizardQuestion[] => {
+    const buildPracticePool = (list: ArchetypeDef[], suffix: string): WizardQuestion[] => {
       const out: WizardQuestion[] = [];
       for (const a of list) {
         for (const pi of a.practiceItems) {
@@ -225,29 +344,86 @@ export const GuidedMissionHost: React.FC = () => {
       return out;
     };
 
-    const peers = ALL_ARCHETYPES.filter((a) => a.id !== arch.id && a.branch === arch.branch).concat(
-      ALL_ARCHETYPES.filter((a) => a.id !== arch.id && a.branch !== arch.branch),
-    );
+    const buildRescuePool = (targetArchIds: Set<string>, suffix: string): WizardQuestion[] => {
+      const out: WizardQuestion[] = [];
+      for (const rescue of TOOL_RESCUES) {
+        for (const mc of rescue.microChecks) {
+          if (!targetArchIds.has(mc.archetypeId)) continue;
+          const owner = getArchetypeById(mc.archetypeId) ?? arch;
+          const q = practiceItemToQuestion(mc, owner, suffix);
+          if (q) out.push(q);
+        }
+      }
+      return out;
+    };
 
-    const ownPractice = buildPool([arch], 'p');
-    const peerPractice = buildPool(peers, 'p');
+    const buildSealedPool = (targetArchIds: Set<string>, suffix: string): WizardQuestion[] => {
+      const out: WizardQuestion[] = [];
+      for (const model of SEALED_MIRROR_MODELS) {
+        for (const sq of model.questions) {
+          if (!targetArchIds.has(sq.archetypeId)) continue;
+          const owner = getArchetypeById(sq.archetypeId) ?? arch;
+          const q = sealedQuestionToWizardQuestion(sq, model, owner, suffix);
+          if (q) out.push(q);
+        }
+      }
+      return out;
+    };
 
-    // Practice (5): Anchor with 2 from this lesson + diverse MOE formats (Map Pin, Cause & Effect, Chronological, Who/Complete, MCQ)
-    const pAnchor = pickDiverseQuestions(ownPractice, 'social', 2);
-    const pExclude = new Set(pAnchor.map((q) => q.baseId ?? q.id));
-    const pFormats = new Set(pAnchor.map((q) => q.formatBadge));
-    const pRest = pickDiverseQuestions(peerPractice, 'social', 5 - pAnchor.length, pExclude, pFormats);
-    const practice5 = [...pAnchor, ...pRest].slice(0, 5);
+    const ownSet = new Set([arch.id]);
+    const sameBranchPeers = ALL_ARCHETYPES.filter((a) => a.id !== arch.id && a.branch === arch.branch);
+    const otherBranchPeers = ALL_ARCHETYPES.filter((a) => a.id !== arch.id && a.branch !== arch.branch);
+    const sameBranchSet = new Set(sameBranchPeers.map((a) => a.id));
 
-    // Exam (5): Strictly separate items, covering all 5 real MOE Social formats
+    // Target-archetype pools: own practice items + matching rescue micro-checks + verbatim MOE Model 11-13 Qs
+    const ownPracticePool = [
+      ...buildPracticePool([arch], 'p'),
+      ...buildRescuePool(ownSet, 'p'),
+      ...buildSealedPool(ownSet, 'p'),
+    ];
+    const peerPracticePool = [
+      ...buildPracticePool(sameBranchPeers, 'p'),
+      ...buildSealedPool(sameBranchSet, 'p'),
+      ...buildPracticePool(otherBranchPeers, 'p'),
+    ];
+
+    // Practice (5): Strongly stay on the target archetype (up to 5/5 on-lesson!), falling back to same-branch peers only if needed
+    const pOwnPicked = pickDiverseQuestions(ownPracticePool, 'social', 5);
+    const pExclude = new Set(pOwnPicked.map((q) => q.baseId ?? q.id));
+    const pFormats = new Set(pOwnPicked.map((q) => q.formatBadge));
+    const pFallback =
+      pOwnPicked.length < 5
+        ? pickDiverseQuestions(peerPracticePool, 'social', 5 - pOwnPicked.length, pExclude, pFormats)
+        : [];
+    const practice5 = [...pOwnPicked, ...pFallback].slice(0, 5);
+
+    // Exam (5): Strictly separate items from practice5, prioritizing target-archetype verbatim MOE questions
     const examExclude = new Set(practice5.map((q) => q.baseId ?? q.id));
-    const ownExam = buildPool([arch], 'e');
-    const peerExam = buildPool(peers, 'e');
-    const eAnchor = pickDiverseQuestions(ownExam, 'social', 1, examExclude);
-    const eExclude2 = new Set([...examExclude, ...eAnchor.map((q) => q.baseId ?? q.id)]);
-    const eFormats = new Set(eAnchor.map((q) => q.formatBadge));
-    const eRest = pickDiverseQuestions(peerExam, 'social', 5 - eAnchor.length, eExclude2, eFormats);
-    const exam5 = [...eAnchor, ...eRest].slice(0, 5);
+    const ownExamPool = [
+      ...buildSealedPool(ownSet, 'e'),
+      ...buildPracticePool([arch], 'e'),
+      ...buildRescuePool(ownSet, 'e'),
+    ];
+    const peerExamPool = [
+      ...buildSealedPool(sameBranchSet, 'e'),
+      ...buildPracticePool(sameBranchPeers, 'e'),
+      ...buildPracticePool(otherBranchPeers, 'e'),
+    ];
+
+    const availableOwnExam = ownExamPool.filter(
+      (q) => !examExclude.has(q.baseId ?? q.id) && !examExclude.has(q.id),
+    );
+    const eOwnPicked =
+      availableOwnExam.length > 0
+        ? pickDiverseQuestions(availableOwnExam, 'social', Math.min(5, availableOwnExam.length), examExclude)
+        : [];
+    const eExclude2 = new Set([...examExclude, ...eOwnPicked.map((q) => q.baseId ?? q.id)]);
+    const eFormats = new Set(eOwnPicked.map((q) => q.formatBadge));
+    const eFallback =
+      eOwnPicked.length < 5
+        ? pickDiverseQuestions(peerExamPool, 'social', 5 - eOwnPicked.length, eExclude2, eFormats)
+        : [];
+    const exam5 = [...eOwnPicked, ...eFallback].slice(0, 5);
 
     return {
       subjectId: 'social',
@@ -268,8 +444,14 @@ export const GuidedMissionHost: React.FC = () => {
       practice5,
       exam5,
     };
-  }, [params]);
+  }, [params, arch]);
 
   if (!params || !lesson) return null;
-  return <GuidedMissionWizard params={params} lesson={lesson} />;
+  return (
+    <GuidedMissionWizard
+      params={params}
+      lesson={lesson}
+      onRecordVerified={handleRecordVerified}
+    />
+  );
 };

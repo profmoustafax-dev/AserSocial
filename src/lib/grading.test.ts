@@ -1,12 +1,17 @@
 import {describe, it} from 'node:test';
 import assert from 'node:assert/strict';
 import {ALL_ARCHETYPES, SCAFFOLDED_MOCK_ITEMS} from '../data/curriculumIndex.ts';
+import {GEOGRAPHY_ARCHETYPES} from '../data/geographyArchetypes.ts';
+import {HISTORY_ARCHETYPES} from '../data/historyArchetypes.ts';
+import {TOOL_RESCUES} from '../data/rescues.ts';
 import {SEALED_MIRROR_MODELS} from '../data/sealedMirrors.ts';
 import {
   buildOfflineDailyPlan,
   computeDaysUntilExam,
+  deterministicShuffle,
   gradePracticeItem,
   gradeSealedMirrorExam,
+  gradeSealedQuestion,
   gradeWrittenAnswer,
   normalizeArabic,
 } from './grading.ts';
@@ -114,5 +119,169 @@ describe('Project Aser Social Studies — Deterministic Grading & Curriculum Int
     const plan = buildOfflineDailyPlan({}, computeDaysUntilExam(new Date('2026-12-20T09:00:00+02:00')));
     assert.equal(plan.missions.length, 3);
     assert.ok(plan.summaryAr.includes('٢٨') || plan.summaryAr.includes('28'));
+  });
+
+  it('100% of geographyArchetypes, historyArchetypes, rescues, and all 85 sealedMirrors model answers pass', () => {
+    const allPractice = [
+      ...GEOGRAPHY_ARCHETYPES.flatMap((a) => a.practiceItems),
+      ...HISTORY_ARCHETYPES.flatMap((a) => a.practiceItems),
+      ...TOOL_RESCUES.flatMap((r) => r.microChecks),
+    ];
+
+    for (const item of allPractice) {
+      let fb;
+      if (item.format === 'map-pin' && item.mapPins) {
+        const mapAnswers: Record<number, string> = {};
+        for (const p of item.mapPins) mapAnswers[p.pinNumber] = p.correctAnswer;
+        fb = gradePracticeItem(item, {mapAnswers});
+      } else if (item.format === 'chronological' && item.events) {
+        const orderedEventIds = [...item.events].sort((a, b) => a.orderIndex - b.orderIndex).map((e) => e.id);
+        fb = gradePracticeItem(item, {orderedEventIds});
+      } else if (item.format === 'mcq' || item.format === 'who-did-it') {
+        fb = gradePracticeItem(item, {selectedChoice: item.correctChoice || item.modelAnswerAr});
+      } else {
+        const textAnswer =
+          item.acceptedAnswers && item.acceptedAnswers.length > 0
+            ? item.acceptedAnswers[0]
+            : item.modelAnswerAr;
+        fb = gradePracticeItem(item, {textAnswer});
+      }
+      assert.equal(
+        fb.isFullCredit,
+        true,
+        `Practice item ${item.id} model answer failed: earned ${fb.earnedMarks}/${fb.maxMarks} (missed: ${fb.missedPointLabels.join(', ')})`,
+      );
+    }
+
+    let totalSealedQs = 0;
+    for (const model of SEALED_MIRROR_MODELS) {
+      totalSealedQs += model.questions.length;
+      const answers: Record<number, string> = {};
+      for (const q of model.questions) {
+        answers[q.qNum] = q.format === 'written' ? q.modelAnswerAr : q.correctChoice || '';
+      }
+      const res = gradeSealedMirrorExam(model, answers);
+      for (const r of res.results) {
+        assert.equal(
+          r.isCorrect,
+          true,
+          `Sealed ${model.id}-Q${r.qNum} model answer failed: earned ${r.earnedMarks}/${r.maxMarks} (missed: ${r.missedPointLabels.join(', ')})`,
+        );
+      }
+      assert.equal(res.totalEarned, 20, `${model.id} must score 20/20 on model answers`);
+      assert.equal(res.percent, 100);
+    }
+    assert.equal(totalSealedQs, 85, 'Expected 85 total questions across Models 11-13');
+  });
+
+  it('Wave-1 P0 grader invariants: prompt-echo=0, ignorance=0, hamza-al intact, word-boundary safe, inflections pass', () => {
+    // 1) Prompt-echoing scores 0 across all written sealed & practice questions
+    for (const model of SEALED_MIRROR_MODELS) {
+      for (const q of model.questions) {
+        if (q.format !== 'written') continue;
+        const res = gradeSealedQuestion(q, q.promptAr);
+        assert.equal(
+          res.earnedMarks,
+          0,
+          `Prompt echo on ${model.id}-Q${q.qNum} must score 0, got ${res.earnedMarks}`,
+        );
+      }
+    }
+
+    // 2) Ignorance phrases strictly score 0 even if they contain a rubric keyword like "التعليم"
+    const eduRubric = [{id: 'edu', label: 'التعليم', keywords: ['التعليم', 'مدارس'], marks: 1}];
+    const ig1 = gradeWrittenAnswer('لا أعرف شيئاً عن التعليم', eduRubric, 1, 'نموذج', 'فخ', 'صح');
+    assert.equal(ig1.earnedMarks, 0, '"لا أعرف شيئاً عن التعليم" must score 0');
+    const ig2 = gradeWrittenAnswer('مش عارف عن المدارس', eduRubric, 1, 'نموذج', 'فخ', 'صح');
+    assert.equal(ig2.earnedMarks, 0, '"مش عارف" must score 0');
+
+    // 3) stripLeadingAl runs BEFORE أ/إ/آ -> ا so ألياف/إلزام are never corrupted to ياف/زام
+    const yafRubric = [{id: 'yaf', label: 'ياف', keywords: ['ياف'], marks: 1}];
+    assert.equal(
+      gradeWrittenAnswer('ألياف النباتات', yafRubric, 1, 'ياف', 'فخ', 'صح').earnedMarks,
+      0,
+      'ألياف must never be stripped to ياف',
+    );
+    const zamRubric = [{id: 'zam', label: 'زام', keywords: ['زام'], marks: 1}];
+    assert.equal(
+      gradeWrittenAnswer('إلزام الفلاحين', zamRubric, 1, 'زام', 'فخ', 'صح').earnedMarks,
+      0,
+      'إلزام must never be stripped to زام',
+    );
+    const alyafRubric = [{id: 'alyaf', label: 'ألياف', keywords: ['ألياف'], marks: 1}];
+    assert.equal(
+      gradeWrittenAnswer('جسور معلقة من ألياف النباتات', alyafRubric, 1, 'ألياف', 'فخ', 'صح').earnedMarks,
+      1,
+      'ألياف must match ألياف',
+    );
+
+    // 4) Word-boundary matching: محمد != مد, مصري != ري, اقتصاد != صد
+    assert.equal(
+      gradeWrittenAnswer('محمد علي باشا', [{id: 'm', label: 'مد', keywords: ['مد'], marks: 1}], 1, 'مد', '', '').earnedMarks,
+      0,
+      'محمد must NOT match مد',
+    );
+    assert.equal(
+      gradeWrittenAnswer('الجيش المصري', [{id: 'r', label: 'ري', keywords: ['ري'], marks: 1}], 1, 'ري', '', '').earnedMarks,
+      0,
+      'مصري must NOT match ري',
+    );
+    assert.equal(
+      gradeWrittenAnswer('تطور الاقتصاد', [{id: 's', label: 'صد', keywords: ['صد'], marks: 1}], 1, 'صد', '', '').earnedMarks,
+      0,
+      'اقتصاد must NOT match صد',
+    );
+
+    // 5) Valid Arabic inflections on model-11-Q14, model-12-Q20, H07-Q2 pass fairly
+    const m11q14 = SEALED_MIRROR_MODELS[0].questions.find((q) => q.qNum === 14)!;
+    const m11q14Res = gradeSealedQuestion(
+      m11q14,
+      'أجبرت الدولة الفلاحين على بيع المحاصيل بسعر منخفض فأصبح الفلاح يشعر أنه أجير في أرضه',
+    );
+    assert.equal(m11q14Res.earnedMarks, m11q14.marks, 'model-11-Q14 valid inflection must pass');
+
+    const m12q20 = SEALED_MIRROR_MODELS[1].questions.find((q) => q.qNum === 20)!;
+    const m12q20Res = gradeSealedQuestion(
+      m12q20,
+      'لم يثق فيه الشعب ولم يختاروه والياً على مصر',
+    );
+    assert.equal(m12q20Res.earnedMarks, m12q20.marks, 'model-12-Q20 valid inflection must pass');
+
+    const h07q2 = HISTORY_ARCHETYPES.find((a) => a.id === 'H07')!.practiceItems.find((p) => p.id === 'H07-Q2')!;
+    const h07q2Res = gradePracticeItem(h07q2, {
+      textAnswer:
+        'قللت بريطانيا عدد الجيش وسرحت الضباط تحت قيادة إنجليزية، وألغت مجانية التعليم وخفضت الميزانية وأغلقت المدارس',
+    });
+    assert.equal(h07q2Res.isFullCredit, true, 'H07-Q2 valid inflection must pass');
+
+    // 6) Multi-part who-did-it works without forced em-dash "—"
+    const whoFb = gradeWrittenAnswer(
+      'مصطفى كامل ومحمد فريد',
+      undefined,
+      1,
+      'مصطفى كامل — محمد فريد',
+      'فخ',
+      'صح',
+      ['مصطفى كامل — محمد فريد'],
+    );
+    assert.equal(whoFb.isFullCredit, true, 'who-did-it must accept natural Arabic connectors without em-dash');
+
+    // 7) Deterministic shuffling eliminates 100% index-0 bias across MCQs
+    let totalMcq = 0;
+    let indexZeroCount = 0;
+    for (const model of SEALED_MIRROR_MODELS) {
+      for (const q of model.questions) {
+        if ((q.format === 'mcq' || q.format === 'map-mcq') && q.choices && q.correctChoice) {
+          totalMcq++;
+          const shuffled = deterministicShuffle(q.choices, `${model.id}-Q${q.qNum}`);
+          if (shuffled[0] === q.correctChoice) indexZeroCount++;
+        }
+      }
+    }
+    assert.ok(totalMcq >= 20, 'Expected >= 20 sealed MCQ/map-mcq items');
+    assert.ok(
+      indexZeroCount < totalMcq * 0.5,
+      `Expected shuffled index-0 rate < 50%, got ${indexZeroCount}/${totalMcq}`,
+    );
   });
 });

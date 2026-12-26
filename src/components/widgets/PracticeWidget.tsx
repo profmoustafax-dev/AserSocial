@@ -1,6 +1,6 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {ArrowDown, ArrowUp, CheckCircle2, HelpCircle, RotateCcw, ShieldAlert, Wrench} from 'lucide-react';
-import {gradePracticeItem, type PracticeSubmission} from '../../lib/grading';
+import {deterministicShuffle, gradePracticeItem, type PracticeSubmission} from '../../lib/grading';
 import type {PracticeItem, WiseFeedback} from '../../types/curriculum';
 import {ZoomableWhiteboard} from '../whiteboards/ZoomableWhiteboard';
 import {VoiceInputButton} from '../VoiceInputButton';
@@ -45,6 +45,22 @@ export const PracticeWidget: React.FC<PracticeWidgetProps> = ({
     }
     return copy.reverse();
   }, [item]);
+
+  // Deterministically shuffle MCQ / who-did-it choices by item.id to eliminate index-0 answer bias
+  const shuffledChoices = useMemo(() => {
+    if (!item.choices) return [];
+    return deterministicShuffle(item.choices, `choice-${item.id}`);
+  }, [item.id, item.choices]);
+
+  // Deterministically shuffle map-pin choices per pinNumber to eliminate index-0 answer bias
+  const shuffledPinChoices = useMemo(() => {
+    const map: Record<number, string[]> = {};
+    if (!item.mapPins) return map;
+    for (const pin of item.mapPins) {
+      map[pin.pinNumber] = deterministicShuffle(pin.choices, `pin-${item.id}-${pin.pinNumber}`);
+    }
+    return map;
+  }, [item.id, item.mapPins]);
 
   // Reset local inputs whenever item changes
   useEffect(() => {
@@ -209,7 +225,7 @@ export const PracticeWidget: React.FC<PracticeWidgetProps> = ({
                   اختر مدلول رقم ({pin.pinNumber}) — {pin.label}:
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  {pin.choices.map((ch) => {
+                  {(shuffledPinChoices[pin.pinNumber] ?? pin.choices).map((ch) => {
                     const isPicked = mapAnswers[pin.pinNumber] === ch;
                     return (
                       <button
@@ -329,9 +345,9 @@ export const PracticeWidget: React.FC<PracticeWidgetProps> = ({
       )}
 
       {/* 3) MCQ & WHO-DID-IT WIDGET */}
-      {(item.format === 'mcq' || item.format === 'who-did-it') && item.choices && (
+      {(item.format === 'mcq' || item.format === 'who-did-it') && shuffledChoices.length > 0 && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" dir="rtl">
-          {item.choices.map((ch) => {
+          {shuffledChoices.map((ch) => {
             const isSelected = selectedChoice === ch;
             return (
               <button
@@ -389,7 +405,7 @@ export const PracticeWidget: React.FC<PracticeWidgetProps> = ({
                 ? 'اكتب التصويب الصحيح هنا...'
                 : 'اكتب إجابتك المختصرة هنا (أو اضغط Speak للرد بصوتك بالعربي)...'
             }
-            className="w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-sky-400 focus:outline-none px-3.5 py-3 text-sm text-slate-100 placeholder:text-slate-500 leading-relaxed"
+            className="w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-sky-400 focus:outline-none px-3.5 py-3 text-base text-slate-100 placeholder:text-slate-500 leading-relaxed"
           />
 
           {!feedback && (

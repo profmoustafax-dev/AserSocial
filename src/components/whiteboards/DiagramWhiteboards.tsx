@@ -122,7 +122,7 @@ export const DiagramWhiteboards: React.FC<DiagramProps> = ({visualId}) => {
           <text x={180} y={22} textAnchor="middle" fill="#38BDF8" fontSize={12} fontWeight={700} fontFamily={FONT}>
             الحشائش والصحاري والتيارات البحرية
           </text>
-          <Box x={186} y={36} w={162} h={52} title="السافانا (حارة)" line2="هضبة البرازيل + ش أستراليا · الجاجوار" stroke="#F59E0B" titleColor="#FDE68A" />
+          <Box x={186} y={36} w={162} h={52} compact title="السافانا (حارة)" line2="هضبة البرازيل + ش أستراليا" line3="يعيش بها النمر الأمريكي" stroke="#F59E0B" titleColor="#FDE68A" />
           <Box x={12} y={36} w={162} h={52} title="الإستبس vs البراري (معتدلة)" line2="كلاهما مراعٍ · البراري أطول وأكثف" stroke="#10B981" titleColor="#A7F3D0" />
           <Box x={186} y={100} w={162} h={50} title="التندرا (شمال أمريكا ش)" line2="ثور المسك — أغلى صوف طبيعي" stroke="#38BDF8" titleColor="#E0F2FE" />
           <Box x={12} y={100} w={162} h={50} title="الصحاري الباردة (جرينلاند)" line2="برودة قارسة تمنع نمو النباتات" stroke="#94A3B8" />
@@ -209,11 +209,11 @@ export const DiagramWhiteboards: React.FC<DiagramProps> = ({visualId}) => {
             الكشوف الجغرافية (القرن ١٥م) — الرواد والنتائج
           </text>
           <Box x={12} y={34} w={336} h={42} title="السبب + فضل العلماء المسلمين" line2="تجنب طريق الحرير والرسوم · أحمد بن ماجد + البوصلة والأسطرلاب" stroke="#38BDF8" />
-          <Box x={242} y={86} w={106} h={54} compact title="كولومبوس" line2="أبحر غرباً لإثبات" line3="كروية الأرض" stroke="#F59E0B" />
+          <Box x={242} y={86} w={106} h={54} compact title="كولومبوس" line2="اعتقد بكروية الأرض" line3="فأبحر غرباً نحو آسيا" stroke="#F59E0B" />
           <Box x={127} y={86} w={106} h={54} compact title="فسبوتشي" line2="أثبت أن الأمريكتين" line3="عالم جديد مستقل" stroke="#10B981" />
-          <Box x={12} y={86} w={106} h={54} compact title="ماجلان وكوك" line2="مضيق ماجلان" line3="كوك ١٧٧٠ أستراليا" stroke="#38BDF8" />
+          <Box x={12} y={86} w={106} h={54} compact title="فرديناند ماجلان" line2="مضيق ماجلان والفلبين" line3="أثبت كروية الأرض عملياً" stroke="#38BDF8" />
           <Box x={12} y={150} w={336} h={54} title="النتائج الاقتصادية والإنسانية" line2="تحول التجارة للأطلنطي + الذهب · تجارة الرقيق دمرت إفريقيا" stroke="#F59E0B" />
-          <TrapFooter text="فخ: أول رحلات موثقة لأستراليا (ق ١٧) = الهولنديين · الساحل الشرقي = جيمس كوك" />
+          <TrapFooter text="فخ: أول رحلات أستراليا (ق ١٧) = الهولنديون · الساحل الشرقي ١٧٧٠ = جيمس كوك" />
         </svg>
       );
 
@@ -230,7 +230,7 @@ export const DiagramWhiteboards: React.FC<DiagramProps> = ({visualId}) => {
           <Box x={242} y={36} w={106} h={60} compact title="١٨٠٢–١٨٠٣م" line2="صلح أميان وانسحاب" line3="القوات الإنجليزية" stroke="#38BDF8" />
           <circle cx={295} cy={116} r={6} fill="#38BDF8" />
 
-          <Box x={127} y={36} w={106} h={60} compact title="١٨٠٥–١٨٠٦م" line2="دار المحكمة + إلغاء" line3="فرمان سالونيك" stroke="#10B981" titleColor="#A7F3D0" />
+          <Box x={127} y={36} w={106} h={60} compact title="١٨٠٥–١٨٠٦م" line2="بيت القاضي + إلغاء" line3="فرمان سالونيك" stroke="#10B981" titleColor="#A7F3D0" />
           <circle cx={180} cy={116} r={6} fill="#10B981" />
 
           <Box x={12} y={36} w={106} h={60} compact title="١٨٠٧م فريزر" line2="دعم الألفي · هزيمة" line3="رشيد والحماد" stroke="#F59E0B" titleColor="#FDE68A" />
@@ -310,8 +310,8 @@ export const DiagramWhiteboards: React.FC<DiagramProps> = ({visualId}) => {
           <text x={180} y={22} textAnchor="middle" fill="#38BDF8" fontSize={12} fontWeight={700} fontFamily={FONT}>
             الخديوي إسماعيل — النهضة ثم الديون والعزل ١٨٧٩م
           </text>
-          <Box x={12} y={34} w={336} h={42} title="النهضة: زراعة + صناعة + تجارة + عمران" line2="الإبراهيمية والإسماعيلية · مصانع السكر · ميناءا الإسكندرية والسويس · الأوبرا" stroke="#10B981" titleColor="#A7F3D0" />
-          <Box x={242} y={86} w={106} h={54} compact title="١٨٧٥م كيف" line2="إصلاح مالي" line3="صور التدخل الأجنبي" stroke="#F59E0B" />
+          <Box x={12} y={34} w={336} h={42} compact title="النهضة: زراعة + صناعة + تجارة + عمران" line2="الإبراهيمية والإسماعيلية · مصانع السكر · ميناءا الإسكندرية والسويس · الأوبرا" stroke="#10B981" titleColor="#A7F3D0" />
+          <Box x={242} y={86} w={106} h={54} compact title="بعثة كييف ١٨٧٥م" line2="إصلاح مالي" line3="صور التدخل الأجنبي" stroke="#F59E0B" />
           <Box x={127} y={86} w={106} h={54} compact title="صندوق الدين" line2="مندوبون دائنون" line3="موافقة قبل القرض" stroke="#F59E0B" />
           <Box x={12} y={86} w={106} h={54} compact title="التحقيق ١٨٧٨م" line2="تنازل إسماعيل عن" line3="السلطة المطلقة" stroke="#EF4444" titleColor="#FECACA" />
           <Box x={12} y={148} w={336} h={54} title="اللائحة الوطنية (أبريل ١٨٧٩م) ◄ عزل إسماعيل" line2="وزارة شريف باشا (بلا أجانب) ◄ غضب إنجلترا وفرنسا ◄ تولية توفيق" stroke="#38BDF8" />

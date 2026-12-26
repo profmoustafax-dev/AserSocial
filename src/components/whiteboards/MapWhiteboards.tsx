@@ -113,16 +113,16 @@ export const MapWhiteboards: React.FC<MapWhiteboardProps> = ({
         {/* Labrador Plateau */}
         <ellipse cx={226} cy={70} rx={14} ry={9} fill="#F59E0B" fillOpacity={0.28} stroke="#F59E0B" strokeWidth={1} />
 
-        {/* Oceans Labels */}
-        <text x={42} y={136} textAnchor="middle" fill="#7DD3FC" fontSize={10.5} fontFamily={FONT} fontWeight={600}>
-          المحيط الهادي
-        </text>
-        <text x={305} y={136} textAnchor="middle" fill="#7DD3FC" fontSize={10.5} fontFamily={FONT} fontWeight={600}>
-          المحيط الأطلنطي
-        </text>
-
         {!hideLabelsForExam && (
           <>
+            {/* Oceans Labels */}
+            <text x={42} y={136} textAnchor="middle" fill="#7DD3FC" fontSize={10.5} fontFamily={FONT} fontWeight={600}>
+              المحيط الهادي
+            </text>
+            <text x={305} y={136} textAnchor="middle" fill="#7DD3FC" fontSize={10.5} fontFamily={FONT} fontWeight={600}>
+              المحيط الأطلنطي
+            </text>
+
             <rect x={12} y={12} width={118} height={24} rx={6} fill="#1E293B" stroke="#38BDF8" strokeWidth={1} />
             <text x={71} y={28} textAnchor="middle" fill="#E0F2FE" fontSize={10} fontFamily={FONT} fontWeight={700}>
               شمال: التندرا والصنوبرية
@@ -151,10 +151,10 @@ export const MapWhiteboards: React.FC<MapWhiteboardProps> = ({
           </>
         )}
 
-        {/* Interactive Pins (1: Rocky, 2: Mississippi, 3: Appalachian/Tundra) */}
+        {/* Interactive Pins (1: Rocky, 2: Mississippi, 3: Appalachian) */}
         <PinDot x={110} y={108} num={1} active={activePin === 1} status={pinStatuses?.[1]} onClick={onPinClick} />
         <PinDot x={162} y={136} num={2} active={activePin === 2} status={pinStatuses?.[2]} onClick={onPinClick} />
-        <PinDot x={210} y={118} num={3} active={activePin === 3} status={pinStatuses?.[3]} onClick={onPinClick} />
+        <PinDot x={207} y={120} num={3} active={activePin === 3} status={pinStatuses?.[3]} onClick={onPinClick} />
       </svg>
     );
   }
@@ -165,9 +165,6 @@ export const MapWhiteboards: React.FC<MapWhiteboardProps> = ({
         <rect x={0} y={0} width={360} height={250} fill="#0B1220" rx={10} />
         {/* Equator */}
         <line x1={0} y1={72} x2={360} y2={72} stroke="#F59E0B" strokeDasharray="5 4" strokeOpacity={0.5} />
-        <text x={324} y={66} textAnchor="middle" fill="#FCD34D" fontSize={9} fontFamily={FONT}>
-          الاستواء
-        </text>
         <CompassRose x={332} y={28} />
 
         {/* Panama Canal Marker */}
@@ -193,15 +190,18 @@ export const MapWhiteboards: React.FC<MapWhiteboardProps> = ({
         {/* Falkland Islands */}
         <circle cx={206} cy={204} r={4} fill="#94A3B8" />
 
-        <text x={56} y={118} textAnchor="middle" fill="#7DD3FC" fontSize={10.5} fontFamily={FONT} fontWeight={600}>
-          المحيط الهادي
-        </text>
-        <text x={304} y={138} textAnchor="middle" fill="#7DD3FC" fontSize={10.5} fontFamily={FONT} fontWeight={600}>
-          المحيط الأطلنطي
-        </text>
-
         {!hideLabelsForExam && (
           <>
+            <text x={324} y={66} textAnchor="middle" fill="#FCD34D" fontSize={9} fontFamily={FONT}>
+              الاستواء
+            </text>
+            <text x={56} y={118} textAnchor="middle" fill="#7DD3FC" fontSize={10.5} fontFamily={FONT} fontWeight={600}>
+              المحيط الهادي
+            </text>
+            <text x={304} y={138} textAnchor="middle" fill="#7DD3FC" fontSize={10.5} fontFamily={FONT} fontWeight={600}>
+              المحيط الأطلنطي
+            </text>
+
             <rect x={8} y={16} width={116} height={30} rx={6} fill="#1E293B" stroke="#38BDF8" strokeWidth={1} />
             <text x={66} y={29} textAnchor="middle" fill="#E0F2FE" fontSize={10} fontFamily={FONT} fontWeight={700}>
               قناة بنما (ربط المحيطين)
@@ -233,7 +233,8 @@ export const MapWhiteboards: React.FC<MapWhiteboardProps> = ({
           </>
         )}
 
-        <PinDot x={148} y={108} num={1} active={activePin === 1} status={pinStatuses?.[1]} onClick={onPinClick} />
+        {/* Interactive Pins (1: Andes, 2: Amazon, 3: Brazil Plateau) */}
+        <PinDot x={146} y={108} num={1} active={activePin === 1} status={pinStatuses?.[1]} onClick={onPinClick} />
         <PinDot x={194} y={76} num={2} active={activePin === 2} status={pinStatuses?.[2]} onClick={onPinClick} />
         <PinDot x={218} y={114} num={3} active={activePin === 3} status={pinStatuses?.[3]} onClick={onPinClick} />
       </svg>
@@ -246,14 +247,12 @@ export const MapWhiteboards: React.FC<MapWhiteboardProps> = ({
         <rect x={0} y={0} width={360} height={250} fill="#0B1220" rx={10} />
         <CompassRose x={332} y={28} />
 
-        {/* Arafura Sea */}
-        <text x={182} y={32} textAnchor="middle" fill="#7DD3FC" fontSize={10} fontFamily={FONT} fontWeight={700}>
-          بحر أرافورا (شمال)
-        </text>
+        {/* Arafura Sea water highlight (purely visual, no text) */}
+        <ellipse cx={188} cy={38} rx={42} ry={12} fill="#0EA5E9" fillOpacity={0.14} stroke="#38BDF8" strokeOpacity={0.3} strokeDasharray="3 3" />
 
         {/* Australia Silhouette */}
         <path
-          d="M114,68 L156,56 L176,48 L194,64 L216,48 L244,82 L258,124 L244,162 L212,174 L178,162 L144,162 L106,154 L94,116 Z"
+          d="M114,72 L156,60 L176,54 L194,68 L216,54 L244,84 L258,124 L244,162 L212,174 L178,162 L144,162 L106,154 L94,116 Z"
           fill="#1E293B"
           stroke="#475569"
           strokeWidth={1.6}
@@ -262,23 +261,28 @@ export const MapWhiteboards: React.FC<MapWhiteboardProps> = ({
         <path d="M218,186 L234,186 L228,200 L220,198 Z" fill="#1E293B" stroke="#38BDF8" strokeWidth={1.4} />
 
         {/* Northern Savanna */}
-        <path d="M126,68 L224,64 L234,84 L120,84 Z" fill="#10B981" fillOpacity={0.22} />
+        <path d="M126,72 L224,68 L234,86 L120,86 Z" fill="#10B981" fillOpacity={0.22} />
         {/* Great Dividing Range (East) */}
         <path d="M238,84 L248,126 L236,162" fill="none" stroke="#F59E0B" strokeWidth={4.2} strokeLinecap="round" />
-        {/* Darling & Murray Rivers */}
-        <path d="M232,124 C216,138 206,148 198,162" fill="none" stroke="#38BDF8" strokeWidth={2.5} />
+        {/* Darling & Murray Rivers (SE Australia) */}
+        <path d="M232,124 C216,138 206,148 198,162" fill="none" stroke="#38BDF8" strokeWidth={2.8} strokeLinecap="round" />
         {/* Great Barrier Reef */}
         <path d="M254,74 L268,112" fill="none" stroke="#38BDF8" strokeWidth={2.5} strokeDasharray="3 3" />
 
-        <text x={44} y={128} textAnchor="middle" fill="#7DD3FC" fontSize={10} fontFamily={FONT} fontWeight={600}>
-          المحيط الهندي
-        </text>
-        <text x={312} y={128} textAnchor="middle" fill="#7DD3FC" fontSize={10} fontFamily={FONT} fontWeight={600}>
-          المحيط الهادي
-        </text>
-
         {!hideLabelsForExam && (
           <>
+            {/* Arafura Sea Label (hidden in exam mode to prevent Pin 2 answer leak) */}
+            <text x={188} y={17} textAnchor="middle" fill="#7DD3FC" fontSize={10} fontFamily={FONT} fontWeight={700}>
+              بحر أرافورا (شمال)
+            </text>
+
+            <text x={44} y={128} textAnchor="middle" fill="#7DD3FC" fontSize={10} fontFamily={FONT} fontWeight={600}>
+              المحيط الهندي
+            </text>
+            <text x={312} y={128} textAnchor="middle" fill="#7DD3FC" fontSize={10} fontFamily={FONT} fontWeight={600}>
+              المحيط الهادي
+            </text>
+
             <rect x={10} y={168} width={126} height={36} rx={6} fill="#1E293B" stroke="#38BDF8" strokeWidth={1} />
             <text x={73} y={183} textAnchor="middle" fill="#E0F2FE" fontSize={10} fontFamily={FONT} fontWeight={700}>
               دارلنج: موسمي متذبذب
@@ -302,9 +306,10 @@ export const MapWhiteboards: React.FC<MapWhiteboardProps> = ({
           </>
         )}
 
-        <PinDot x={244} y={122} num={1} active={activePin === 1} status={pinStatuses?.[1]} onClick={onPinClick} />
-        <PinDot x={178} y={74} num={2} active={activePin === 2} status={pinStatuses?.[2]} onClick={onPinClick} />
-        <PinDot x={186} y={46} num={3} active={activePin === 3} status={pinStatuses?.[3]} onClick={onPinClick} />
+        {/* Interactive Pins (1: Great Dividing Range East, 2: Arafura Sea North, 3: Darling River SE) */}
+        <PinDot x={247} y={122} num={1} active={activePin === 1} status={pinStatuses?.[1]} onClick={onPinClick} />
+        <PinDot x={188} y={37} num={2} active={activePin === 2} status={pinStatuses?.[2]} onClick={onPinClick} />
+        <PinDot x={213} y={143} num={3} active={activePin === 3} status={pinStatuses?.[3]} onClick={onPinClick} />
       </svg>
     );
   }
@@ -417,6 +422,9 @@ export const MapWhiteboards: React.FC<MapWhiteboardProps> = ({
         {/* Antarctica */}
         <path d="M28,208 L334,208 L320,220 L40,220 Z" fill="#1E293B" stroke="#475569" strokeWidth={1} />
 
+        {/* Brazil Plateau subtle highlight (Pin 6) & SW Australia Mediterranean forest zone (Pin 4) */}
+        <ellipse cx={120} cy={140} rx={10} ry={8} fill="#F59E0B" fillOpacity={0.25} />
+        <circle cx={280} cy={160} r={4.5} fill="#10B981" fillOpacity={0.55} />
         {/* Arrow for Pin 4 pointing to SW Australia */}
         <line x1={256} y1={174} x2={278} y2={162} stroke="#EF4444" strokeWidth={1.8} />
 

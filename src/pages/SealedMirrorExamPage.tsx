@@ -11,7 +11,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import {getSealedMirrorById} from '../data/curriculumIndex';
-import {gradeSealedMirrorExam, type SealedMirrorGradeResult} from '../lib/grading';
+import {deterministicShuffle, gradeSealedMirrorExam, type SealedMirrorGradeResult} from '../lib/grading';
 import {ZoomableWhiteboard} from '../components/whiteboards/ZoomableWhiteboard';
 import {useAserStore} from '../store/useAserStore';
 
@@ -74,6 +74,18 @@ export const SealedMirrorExamPage: React.FC = () => {
     if (!model) return 0;
     return model.questions.filter((q) => (answers[q.qNum] || '').trim().length > 0).length;
   }, [model, answers]);
+
+  // Deterministically shuffle MCQ / map-mcq choices per question to eliminate index-0 answer bias
+  const shuffledChoicesByQNum = useMemo(() => {
+    const map: Record<number, string[]> = {};
+    if (!model) return map;
+    for (const q of model.questions) {
+      if (q.choices && q.choices.length > 1) {
+        map[q.qNum] = deterministicShuffle(q.choices, `${model.id}-Q${q.qNum}`);
+      }
+    }
+    return map;
+  }, [model]);
 
   if (!model) {
     return (
@@ -392,7 +404,7 @@ export const SealedMirrorExamPage: React.FC = () => {
 
               {(q.format === 'mcq' || q.format === 'map-mcq') && q.choices ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {q.choices.map((ch) => {
+                  {(shuffledChoicesByQNum[q.qNum] ?? q.choices).map((ch) => {
                     const picked = val === ch;
                     return (
                       <button
@@ -416,7 +428,7 @@ export const SealedMirrorExamPage: React.FC = () => {
                   onChange={(e) => setAnswers((prev) => ({...prev, [q.qNum]: e.target.value}))}
                   rows={2}
                   placeholder="اكتب إجابتك هنا بالعربية..."
-                  className="w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-sky-400 focus:outline-none px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500"
+                  className="w-full rounded-lg bg-slate-900 border border-slate-700 focus:border-sky-400 focus:outline-none px-3.5 py-2.5 text-base text-slate-100 placeholder:text-slate-500"
                 />
               )}
             </div>

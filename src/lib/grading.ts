@@ -67,22 +67,80 @@ export interface DailyPlanPayload {
 const ARABIC_DIACRITICS = /[\u064B-\u065F\u0670\u0640]/g;
 const EASTERN_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 
+// Words whose root starts with hamza+lam (أ/إ + ل) so unhamza'd typing (e.g. "الياف", "الزام", "الغاء")
+// must NEVER have leading "ال" stripped as a definite article.
+const PROTECTED_AL_WORDS = new Set([
+  'الياف',
+  'الزام',
+  'الزمت',
+  'الزم',
+  'الغاء',
+  'الغت',
+  'الغي',
+  'المانيا',
+  'الفي',
+  'الام',
+  'اليه',
+  'اليها',
+  'اليهم',
+  'الين',
+  'الله',
+  'الاف',
+  'الف',
+  'الوان',
+  'التزام',
+  'التزم',
+]);
+
+// 1st-person ignorance / non-answer patterns (never valid Social Studies exam answers)
+const IGNORANCE_PATTERNS = [
+  /(?:^|\s)(?:لا|ما|لم)\s+(?:اعرف|ادري|اعلم|افهم|اتذكر|افتكر)(?:\s|$)/,
+  /(?:^|\s)(?:مش|مو)\s+(?:عارف|فاكر|فاهم|داري)(?:\s|$)/,
+  /(?:^|\s)(?:معرفش|ماعرفش|مبعرفش|مشعارف|نسيت|لااعرف|لاادري)(?:\s|$)/,
+  /(?:^|\s)(?:idk|dont know|don t know|no idea)(?:\s|$)/,
+];
+
+function normalizeOrthography(s: string): string {
+  return s
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .toLowerCase();
+}
+
+export function deterministicShuffle<T>(items: readonly T[], seedStr: string): T[] {
+  const arr = [...items];
+  // FNV-1a 32-bit hash -> deterministic Mulberry32 PRNG so MCQ options never stick at index 0
+  let h = 2166136261;
+  for (let i = 0; i < seedStr.length; i++) {
+    h ^= seedStr.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const nextRand = () => {
+    h = (h + 0x6d2b79f5) | 0;
+    let t = Math.imul(h ^ (h >>> 15), 1 | h);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(nextRand() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 export function normalizeArabic(raw: string): string {
   if (!raw) return '';
   let s = raw.trim().replace(ARABIC_DIACRITICS, '');
   // Convert Eastern Arabic digits to ASCII digits
   s = s.replace(/[٠-٩]/g, (ch) => String(EASTERN_DIGITS.indexOf(ch)));
   // Normalize common Arabic orthographic variants
-  s = s
-    .replace(/[أإآٱ]/g, 'ا')
-    .replace(/ة/g, 'ه')
-    .replace(/ى/g, 'ي')
-    .replace(/ؤ/g, 'و')
-    .replace(/ئ/g, 'ي')
+  s = normalizeOrthography(s)
     .replace(/[،؛؟.,!:"'()«»\-–—/\\]/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
+    .trim();
   return s;
 }
 
@@ -94,32 +152,285 @@ function roundQuarter(val: number): number {
   return Math.round(val * 4) / 4;
 }
 
-function stripLeadingAl(token: string): string {
-  if (token.startsWith('ال') && token.length > 3) {
-    return token.slice(2);
-  }
-  return token;
+interface AnalyzedToken {
+  norm: string;
+  forms: Set<string>;
 }
 
-function keywordMatches(normalizedAnswer: string, rawKeyword: string): boolean {
-  const kw = normalizeArabic(rawKeyword);
-  if (!kw) return false;
-  if (normalizedAnswer.includes(kw)) return true;
+/**
+ * Tokenizes Arabic text BEFORE hamza normalization so definite-article stripping ("ال")
+ * only strips literal plain-alif "\u0627\u0644" and NEVER corrupts hamza-initial roots
+ * like "ألياف" -> "ياف" or "إلزام" -> "زام".
+ */
+function analyzeTokens(raw: string): AnalyzedToken[] {
+  if (!raw) return [];
+  let cleaned = raw.trim().replace(ARABIC_DIACRITICS, '');
+  cleaned = cleaned.replace(/[٠-٩]/g, (ch) => String(EASTERN_DIGITS.indexOf(ch)));
+  cleaned = cleaned.replace(/[،؛؟.,!:"'()«»\-–—/\\]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return [];
 
-  // Also check without leading "ال" for Arabic nouns (e.g. الأنديز / أنديز)
-  const strippedKw = kw
-    .split(' ')
-    .map(stripLeadingAl)
-    .join(' ');
-  const strippedAnswer = normalizedAnswer
-    .split(' ')
-    .map(stripLeadingAl)
-    .join(' ');
+  const addSuffixVariants = (base: string, forms: Set<string>) => {
+    if (!base) return;
+    forms.add(base);
+    // Light suffix normalization only when stem remains >= 3 chars (never corrupts 2-letter tokens)
+    const longSuffixes = ['تين', 'ان', 'ون', 'ين', 'ات', 'ها', 'هم', 'هن', 'كم', 'نا', 'وا', 'ته', 'وه', 'تي'];
+    for (const suf of longSuffixes) {
+      if (base.endsWith(suf) && base.length - suf.length >= 3) {
+        forms.add(base.slice(0, -suf.length));
+      }
+    }
+    const shortSuffixes = ['ه', 'ت', 'ا', 'ي'];
+    for (const suf of shortSuffixes) {
+      if (base.endsWith(suf) && base.length - suf.length >= 3) {
+        forms.add(base.slice(0, -suf.length));
+      }
+    }
+  };
 
-  if (strippedKw.length >= 2 && strippedAnswer.includes(strippedKw)) {
-    return true;
+  const result: AnalyzedToken[] = [];
+  for (const rawTok of cleaned.split(' ')) {
+    if (!rawTok) continue;
+    const norm = normalizeOrthography(rawTok);
+    const forms = new Set<string>();
+    addSuffixVariants(norm, forms);
+
+    // 1) Proclitic + definite article ("وال", "فال", "بال", "كال") with PLAIN alif only
+    if (/^[وفبك]\u0627\u0644/.test(rawTok) && rawTok.length >= 5) {
+      const withoutProclitic = normalizeOrthography(rawTok.slice(1));
+      if (!PROTECTED_AL_WORDS.has(withoutProclitic)) {
+        const bare = normalizeOrthography(rawTok.slice(3));
+        addSuffixVariants(bare, forms);
+      } else {
+        addSuffixVariants(withoutProclitic, forms);
+      }
+    }
+
+    // 2) "لل" (ل + ال) -> e.g. "للري" -> "ري", "للبناء" -> "بناء", "للعمال" -> "عمال"
+    if (rawTok.startsWith('لل') && rawTok.length >= 4) {
+      const bare = normalizeOrthography(rawTok.slice(2));
+      addSuffixVariants(bare, forms);
+    }
+
+    // 3) Leading definite article "ال" with PLAIN alif ("\u0627\u0644") ONLY (never أ/إ/آ + ل)
+    if (rawTok.startsWith('\u0627\u0644') && rawTok.length >= 4 && !PROTECTED_AL_WORDS.has(norm)) {
+      const bare = normalizeOrthography(rawTok.slice(2));
+      addSuffixVariants(bare, forms);
+    }
+
+    // 4) Single proclitic ("و", "ف", "ب", "ل", "ك") — keep both original and stripped forms
+    if (/^[وفبلك]/.test(rawTok) && rawTok.length >= 3) {
+      const subRaw = rawTok.slice(1);
+      const subNorm = normalizeOrthography(subRaw);
+      addSuffixVariants(subNorm, forms);
+      if (subRaw.startsWith('\u0627\u0644') && subRaw.length >= 4 && !PROTECTED_AL_WORDS.has(subNorm)) {
+        addSuffixVariants(normalizeOrthography(subRaw.slice(2)), forms);
+      }
+    }
+
+    result.push({norm, forms});
+  }
+  return result;
+}
+
+// Curated Arabic inflection & conceptual synonym families for Prep 3 Social Studies
+const RAW_SYNONYM_GROUPS: string[][] = [
+  ['اجير', 'اجيرا', 'مؤجر'],
+  ['سعر منخفض', 'اسعار منخفضه', 'سعر تحدده', 'اسعار قليله', 'رخيص', 'رخيصه'],
+  ['ارهاق', 'ارهق', 'ارهقهم', 'ارهقه', 'تعب', 'معاناه'],
+  ['الزام', 'الزمت', 'فرضت', 'اجبرت', 'اجبار'],
+  ['ثقه', 'يثق', 'وثق', 'تأييد', 'تاييد', 'مكانته'],
+  ['اختارته', 'اختاروه', 'يختاره', 'يختاروه', 'اختيار', 'توليته', 'توليه', 'يتولي', 'ولوه'],
+  ['واليا', 'والي', 'حاكما', 'حاكم', 'حكم مصر'],
+  ['تقليص', 'قلصت', 'قللت', 'تخفيض', 'خفضت', 'تقلص', 'تقلصت', 'قله'],
+  ['تسريح', 'سرحت', 'فصلت', 'ابعاد', 'ابعدت'],
+  ['بريطاني', 'بريطانيين', 'انجليزي', 'انجليزيه', 'انجلترا', 'بريطانيا'],
+  ['مجاني', 'مجانيه', 'بالمجان', 'مجان', 'مصروفات', 'بمصروفات'],
+  ['سلح', 'اسلحه', 'تسليح', 'تسليحه', 'سلاح'],
+  ['اشراف', 'قياده', 'ضابط'],
+  ['خشب', 'اخشاب', 'خشبيه'],
+  ['نهر', 'انهار'],
+  ['شلال', 'شلالات'],
+  ['محصول', 'محاصيل'],
+  ['جسر', 'جسور'],
+  ['قناه', 'قنوات'],
+  ['مدرج', 'مدرجات'],
+  ['غابه', 'غابات'],
+  ['قانون', 'قوانين'],
+  ['حريق', 'حرائق'],
+  ['شجره', 'اشجار', 'تشجير'],
+  ['حملتين', 'حمله', 'حملات'],
+  ['حصن', 'حصون'],
+  ['مرفا', 'موانئ', 'ميناء', 'ميناءا', 'مواني'],
+  ['خليج', 'خلجان'],
+  ['خريطه', 'خرائط'],
+  ['معدن', 'معادن', 'معدنيه'],
+  ['مراعي', 'مراع', 'رعي'],
+  ['انخفاض', 'تنخفض', 'ينخفض', 'تراجع', 'تتراجع', 'تدهور', 'تتدهور', 'تدني'],
+  ['ارتفاع', 'ترتفع', 'يرتفع', 'زياده', 'ازداد', 'تزايد', 'تفاقم'],
+  ['اتساع', 'تتسع', 'واسع', 'واسعه', 'متسع', 'متسعه'],
+  ['ضيق', 'ضيقه', 'تضيق'],
+  ['اقتراب', 'اقترب', 'قرب', 'قريبه'],
+  ['توحيد', 'وحده', 'تلاحم', 'اتحاد'],
+  ['اؤيد', 'اوافق', 'موقف ايجابي', 'موقف مشرف', 'موقف عظيم', 'بطولي', 'شجاع', 'ناجح', 'نجح'],
+  ['ارفض', 'قرار سلبي', 'قرار خاطئ', 'خطا', 'سلبي', 'سيئ'],
+  ['رفض', 'رفضت', 'ترفض'],
+  ['عزل', 'عزلت', 'عزله'],
+  ['انسحاب', 'انسحبت', 'خروج', 'خرجت', 'رحيل', 'جلاء'],
+  ['اختفاء', 'تختفي', 'اختفت', 'انقراض', 'تنقرض'],
+  ['توليد', 'انتاج', 'تنتج', 'ينتج'],
+  ['كهرومائيه', 'كهربائيه', 'كهرباء'],
+  ['كروي', 'كرويه'],
+  ['مجهول', 'مجهوله', 'لم يعرفوها'],
+  ['اراضي', 'اراض', 'ارض'],
+  ['دافعت', 'دفاع', 'حمايه', 'حافظت', 'الحفاظ'],
+  ['سيطره', 'سيطرته', 'سيطر'],
+  ['ترشيد', 'توفير', 'موفرة', 'موفره'],
+  ['وعي', 'توعيه'],
+  ['اسراف', 'تبذير', 'انفاق'],
+  ['تخلي', 'تخلت'],
+  ['اعتقد', 'آمن', 'امن', 'ايمان'],
+  ['ابحار', 'ابحر'],
+  ['قومي', 'قوميته', 'وطني', 'وطنيه'],
+  ['انحياز', 'انحيازه', 'تحيز'],
+  ['ترقيه', 'ترقيات', 'ترقي'],
+  ['بعثه', 'بعثات'],
+  ['مدرسه', 'مدارس'],
+  ['مصنع', 'مصانع'],
+  ['ترعه', 'ترع', 'ترعتي'],
+  ['قنطره', 'قناطر'],
+  ['اميه', 'الاميه'],
+  ['عمال', 'عامل'],
+  ['فقير', 'فقراء'],
+  ['موطن', 'مواطن'],
+  ['كائن', 'كائنات'],
+  ['نبات', 'نباتات'],
+  ['حيوان', 'حيوانات', 'حيوانيه'],
+  ['ثروه', 'ثروات'],
+  ['افه', 'افات'],
+  ['صناعه', 'صناعات'],
+  ['سفينه', 'سفن'],
+  ['محيط', 'محيطين', 'محيطات'],
+  ['قرض', 'قروض', 'استدانه', 'ديون', 'دين'],
+  ['مندوب', 'مندوبون', 'مندوبين', 'مندوبي'],
+  ['ضريبه', 'ضرائب'],
+  ['توريث', 'ورث', 'يرث', 'ارث', 'وراثه'],
+  ['عبء', 'اعباء', 'فادحه', 'فادح'],
+  ['جندي', 'جنود'],
+  ['قائد', 'قاده', 'قادتهم'],
+  ['انتصار', 'نصر', 'انتصر'],
+  ['امتياز', 'امتيازات'],
+  ['حريه', 'حريتهم'],
+  ['قسري', 'قسرا', 'قسريا', 'اجباري', 'اجباريه', 'سخره'],
+  ['رقيق', 'عبيد', 'استعباد'],
+  ['دمار', 'تدمير', 'خراب'],
+  ['توازن', 'خلل', 'يختل', 'اختلال'],
+  ['مناخ', 'مناخيه'],
+  ['بيئه', 'بيئيه', 'بيئات'],
+  ['تلوث', 'ملوث', 'نظافه'],
+  ['محميه', 'محميات'],
+  ['اتفاقيه', 'اتفاقيات', 'اتفاق', 'اتفاقات'],
+  ['مؤتمر', 'مؤتمرات'],
+  ['سنوي', 'سنويه'],
+  ['احتجاز', 'تحتجز', 'تحبس', 'حبس'],
+  ['صفر', 'التجمد', 'تتجمد'],
+  ['توسع', 'توسعت', 'زيادة مساحة'],
+];
+
+const SYNONYM_LOOKUP = new Map<string, string[]>();
+for (const group of RAW_SYNONYM_GROUPS) {
+  const normGroup = group.map((g) => normalizeArabic(g)).filter(Boolean);
+  for (const term of normGroup) {
+    const existing = SYNONYM_LOOKUP.get(term) || [];
+    for (const alt of normGroup) {
+      if (!existing.includes(alt)) existing.push(alt);
+    }
+    SYNONYM_LOOKUP.set(term, existing);
+  }
+}
+
+const PHRASE_STOPWORDS = new Set(['في', 'من', 'الي', 'علي', 'عن', 'ان', 'او', 'و', 'مع', 'بين', 'ب', 'ل']);
+
+function singleTokenMatches(answerTokens: AnalyzedToken[], kwTok: AnalyzedToken): boolean {
+  const kwForms = Array.from(kwTok.forms);
+  const minKwLen = Math.min(...kwForms.map((f) => f.length));
+
+  // Direct token-boundary / stem match (SAFE for 2-letter & 3-letter words: NEVER raw substring!)
+  for (const aTok of answerTokens) {
+    for (const kf of kwForms) {
+      if (aTok.forms.has(kf)) return true;
+      // Prefix-stem match ONLY when both forms are >= 4 chars (handles verb/possessive inflections cleanly)
+      if (kf.length >= 4 && minKwLen >= 3) {
+        for (const af of aTok.forms) {
+          if (af.length >= 4 && (af.startsWith(kf) || kf.startsWith(af))) {
+            // Require at least 70% overlap or >= 4 shared leading chars so unrelated words never collide
+            const shorter = Math.min(af.length, kf.length);
+            const longer = Math.max(af.length, kf.length);
+            if (shorter >= 4 && longer - shorter <= 3) return true;
+          }
+        }
+      }
+    }
   }
   return false;
+}
+
+function phraseMatchesTokens(answerTokens: AnalyzedToken[], rawPhrase: string): boolean {
+  const phraseTokens = analyzeTokens(rawPhrase);
+  if (phraseTokens.length === 0) return false;
+  if (phraseTokens.length === 1) {
+    return singleTokenMatches(answerTokens, phraseTokens[0]);
+  }
+  const contentTokens = phraseTokens.filter((t) => !PHRASE_STOPWORDS.has(t.norm));
+  const required = contentTokens.length > 0 ? contentTokens : phraseTokens;
+  return required.every((kt) => singleTokenMatches(answerTokens, kt));
+}
+
+function keywordMatchesTokens(answerTokens: AnalyzedToken[], rawKeyword: string): boolean {
+  if (!rawKeyword || answerTokens.length === 0) return false;
+  if (phraseMatchesTokens(answerTokens, rawKeyword)) return true;
+
+  // Check curated synonym families (strictly via token-boundary matching)
+  const normKw = normalizeArabic(rawKeyword);
+  const alts = new Set<string>();
+  const directAlts = SYNONYM_LOOKUP.get(normKw);
+  if (directAlts) directAlts.forEach((a) => alts.add(a));
+
+  // Also look up synonyms for bare/stemmed single-token keyword forms
+  const kwTokens = analyzeTokens(rawKeyword);
+  if (kwTokens.length === 1) {
+    for (const f of kwTokens[0].forms) {
+      const fAlts = SYNONYM_LOOKUP.get(f);
+      if (fAlts) fAlts.forEach((a) => alts.add(a));
+    }
+  }
+
+  for (const alt of alts) {
+    if (alt !== normKw && phraseMatchesTokens(answerTokens, alt)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function acceptedAnswerMatches(answerTokens: AnalyzedToken[], rawAccepted: string): boolean {
+  // Support multi-part answers joined by "—" or "-" (e.g. "مصطفى كامل — محمد فريد")
+  // so students can connect parts with "و", "،", ",", "-", or space without needing a literal em-dash
+  if (/[—–\-،,/]/.test(rawAccepted)) {
+    const parts = rawAccepted
+      .split(/[—–\-،,/]/)
+      .map((p) => p.trim())
+      .filter((p) => p.length >= 2);
+    if (parts.length >= 2) {
+      return parts.every((part) => keywordMatchesTokens(answerTokens, part));
+    }
+  }
+  return keywordMatchesTokens(answerTokens, rawAccepted);
+}
+
+export function isIgnoranceAnswer(rawAnswer: string): boolean {
+  const normalized = normalizeArabic(rawAnswer);
+  if (!normalized) return false;
+  return IGNORANCE_PATTERNS.some((re) => re.test(normalized));
 }
 
 export function gradeWrittenAnswer(
@@ -130,6 +441,7 @@ export function gradeWrittenAnswer(
   trapFeedbackAr: string,
   correctFeedbackAr: string,
   acceptedAnswers?: string[],
+  promptAr?: string,
 ): WiseFeedback {
   const normalized = normalizeArabic(rawAnswer);
 
@@ -150,9 +462,54 @@ export function gradeWrittenAnswer(
     };
   }
 
-  // Exact/accepted short answers (e.g., correct-underlined)
+  // Strict zero on 1st-person ignorance / refusal phrases (e.g. "لا أعرف شيئاً عن التعليم", "مش عارف")
+  if (isIgnoranceAnswer(rawAnswer)) {
+    const missedLabels = (rubricPoints || []).map((p) => p.label);
+    return {
+      earnedMarks: 0,
+      maxMarks,
+      isFullCredit: false,
+      isPartial: false,
+      creditBeatAr: `الإجابة فيها «مش عارف / لا أعرف» فمفيش درجات اتحسبت (0 من ${maxMarks}).`,
+      trapBeatAr: trapFeedbackAr || 'جرّب تكتب فكرة واحدة محددة من الدرس بدل ما تسيب السؤال.',
+      fixBeatAr: `اكتب أولاً: ${missedLabels.slice(0, 2).join(' + ') || modelAnswerAr.slice(0, 75)}.`,
+      matchedPointIds: [],
+      missedPointLabels: missedLabels.length > 0 ? missedLabels : [modelAnswerAr],
+      modelAnswerAr,
+    };
+  }
+
+  const answerTokens = analyzeTokens(rawAnswer);
+  const promptTokens = promptAr ? analyzeTokens(promptAr) : [];
+
+  // Strict zero on pure prompt-echoing (student copied/echoed the question stem without adding new content)
+  if (promptTokens.length >= 3 && (!acceptedAnswers || acceptedAnswers.length === 0)) {
+    const substantiveAnswerTokens = answerTokens.filter(
+      (t) => t.norm.length >= 3 && !PHRASE_STOPWORDS.has(t.norm),
+    );
+    if (
+      substantiveAnswerTokens.length > 0 &&
+      substantiveAnswerTokens.every((at) => singleTokenMatches(promptTokens, at))
+    ) {
+      const missedLabels = (rubricPoints || []).map((p) => p.label);
+      return {
+        earnedMarks: 0,
+        maxMarks,
+        isFullCredit: false,
+        isPartial: false,
+        creditBeatAr: `ده تكرار لنص السؤال بس يا آسر — اكتب السبب أو النتيجة من الدرس (0 من ${maxMarks}).`,
+        trapBeatAr: trapFeedbackAr || 'السؤال محتاج فكرة من إجابتك مش إعادة صياغة السؤال.',
+        fixBeatAr: `اكتب أولاً: ${missedLabels.slice(0, 2).join(' + ') || modelAnswerAr.slice(0, 75)}.`,
+        matchedPointIds: [],
+        missedPointLabels: missedLabels.length > 0 ? missedLabels : [modelAnswerAr],
+        modelAnswerAr,
+      };
+    }
+  }
+
+  // Exact/accepted short answers (e.g., correct-underlined, who-did-it)
   if (acceptedAnswers && acceptedAnswers.length > 0) {
-    const matched = acceptedAnswers.some((acc) => keywordMatches(normalized, acc));
+    const matched = acceptedAnswers.some((acc) => acceptedAnswerMatches(answerTokens, acc));
     if (matched) {
       return {
         earnedMarks: maxMarks,
@@ -183,10 +540,17 @@ export function gradeWrittenAnswer(
 
   const points = rubricPoints || [];
   if (points.length === 0) {
-    const normModel = normalizeArabic(modelAnswerAr);
-    const modelWords = normModel.split(' ').filter((w) => w.length >= 4);
-    const hits = modelWords.filter((w) => normalized.includes(w));
-    const ratio = modelWords.length > 0 ? hits.length / modelWords.length : 0;
+    const modelTokens = analyzeTokens(modelAnswerAr).filter(
+      (t) => t.norm.length >= 4 && !PHRASE_STOPWORDS.has(t.norm),
+    );
+    // Exclude words already in the question prompt so echoing the question stem scores 0
+    const novelModelTokens =
+      promptTokens.length > 0
+        ? modelTokens.filter((mt) => !singleTokenMatches(promptTokens, mt))
+        : modelTokens;
+    const evalTokens = novelModelTokens.length > 0 ? novelModelTokens : modelTokens;
+    const hits = evalTokens.filter((mt) => singleTokenMatches(answerTokens, mt));
+    const ratio = evalTokens.length > 0 ? hits.length / evalTokens.length : 0;
     const earned = ratio >= 0.45 ? maxMarks : ratio >= 0.2 ? roundHalf(maxMarks / 2) : 0;
     return {
       earnedMarks: earned,
@@ -212,7 +576,14 @@ export function gradeWrittenAnswer(
   let rawScore = 0;
 
   for (const pt of points) {
-    const hit = pt.keywords.some((kw) => keywordMatches(normalized, kw));
+    // Prompt-echo protection: if this rubric point has keywords NOT already in the question prompt,
+    // require at least one novel (non-prompt) keyword so merely echoing the prompt earns 0!
+    const novelKeywords =
+      promptTokens.length > 0
+        ? pt.keywords.filter((kw) => !keywordMatchesTokens(promptTokens, kw))
+        : pt.keywords;
+    const activeKeywords = novelKeywords.length > 0 ? novelKeywords : pt.keywords;
+    const hit = activeKeywords.some((kw) => keywordMatchesTokens(answerTokens, kw));
     if (hit) {
       matchedPointIds.push(pt.id);
       rawScore += pt.marks;
@@ -443,6 +814,7 @@ export function gradePracticeItem(item: PracticeItem, submission: PracticeSubmis
     item.trapFeedbackAr,
     item.correctFeedbackAr,
     item.acceptedAnswers,
+    item.promptAr,
   );
   return applyHintCap(fb);
 }
@@ -496,6 +868,8 @@ export function gradeSealedQuestion(
     q.modelAnswerAr,
     '',
     '',
+    undefined,
+    q.promptAr,
   );
 
   return {

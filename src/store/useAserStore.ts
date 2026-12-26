@@ -61,6 +61,7 @@ export interface AserState {
     feedback: WiseFeedback,
     hintUsed: boolean,
   ) => void;
+  recordGuidedMission: (archetypeId: string, attempts: number, passes: number) => void;
   setRescueCheckpoint: (cp: RescueCheckpoint | null) => void;
   markRescueCompleted: (rescueId: string) => void;
   recordSealedResult: (result: SealedMirrorGradeResult) => void;
@@ -171,6 +172,37 @@ export const useAserStore = create<AserState>()(
                 memorizationFlag,
                 lastTrapAr: passed ? prev.lastTrapAr : feedback.trapBeatAr,
                 parkedDate: nextParkedDate,
+                lastStudiedAt: new Date().toISOString(),
+              },
+            },
+          };
+        }),
+
+      recordGuidedMission: (archetypeId, attempts, passes) =>
+        set((state) => {
+          if (attempts <= 0) return state;
+          const prev = state.progressByArchetype[archetypeId] || DEFAULT_PROGRESS(archetypeId);
+          const ratio = Math.min(1, Math.max(0, passes / attempts));
+          const nextSecuredRatio = Number(Math.max(prev.securedRatio, ratio).toFixed(2));
+          const nextConsecutiveMisses = ratio >= 0.6 ? 0 : prev.consecutiveMisses + 1;
+          const nextFadeLevel: 3 | 2 | 1 | 0 =
+            ratio >= 0.8
+              ? (Math.max(0, prev.fadeLevel - 1) as 3 | 2 | 1 | 0)
+              : prev.fadeLevel;
+
+          return {
+            progressByArchetype: {
+              ...state.progressByArchetype,
+              [archetypeId]: {
+                ...prev,
+                securedRatio: nextSecuredRatio,
+                consecutiveMisses: nextConsecutiveMisses,
+                fadeLevel: nextFadeLevel,
+                attempts: prev.attempts + attempts,
+                passedIndependentClones:
+                  prev.passedIndependentClones + (ratio >= 0.8 ? 1 : 0),
+                memorizationFlag: ratio >= 0.8 ? false : prev.memorizationFlag,
+                parkedDate: null,
                 lastStudiedAt: new Date().toISOString(),
               },
             },
