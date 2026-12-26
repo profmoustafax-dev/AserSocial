@@ -2,6 +2,7 @@ import {GEOGRAPHY_ARCHETYPES} from './geographyArchetypes';
 import {HISTORY_ARCHETYPES} from './historyArchetypes';
 import {TOOL_RESCUES} from './rescues';
 import {SEALED_MIRROR_MODELS} from './sealedMirrors';
+import {WAVE2_SOCIAL_ITEMS} from './wave2SocialItems';
 import type {ArchetypeDef, PracticeItem, SealedMirrorModel, ToolRescueDef} from '../types/curriculum';
 
 export const APP_META = {
@@ -17,7 +18,17 @@ export const APP_META = {
   examLabelAr: 'الأحد ١٧ يناير ٢٠٢٧ · ٢٠ درجة · ١٢٠ دقيقة',
 };
 
-export const ALL_ARCHETYPES: ArchetypeDef[] = [...GEOGRAPHY_ARCHETYPES, ...HISTORY_ARCHETYPES];
+const WAVE2_BY_ARCH = WAVE2_SOCIAL_ITEMS.reduce<Record<string, PracticeItem[]>>((acc, item) => {
+  (acc[item.archetypeId] ??= []).push(item);
+  return acc;
+}, {});
+
+export const ALL_ARCHETYPES: ArchetypeDef[] = [...GEOGRAPHY_ARCHETYPES, ...HISTORY_ARCHETYPES].map(
+  (arch) => ({
+    ...arch,
+    practiceItems: [...arch.practiceItems, ...(WAVE2_BY_ARCH[arch.id] ?? [])],
+  }),
+);
 
 export function getArchetypeById(id: string): ArchetypeDef | undefined {
   return ALL_ARCHETYPES.find((a) => a.id === id);
